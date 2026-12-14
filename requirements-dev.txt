@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest>=9,<10
+# httpx: used by the given public tests (tests/public/kit.py).
+httpx>=0.29,<0.30
+# httpx2: what Starlette's TestClient (our API tests) uses from Starlette 1.x on.
+httpx2>=2.18,<3
