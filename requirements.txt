@@ -1,0 +1,10 @@
+# Runtime dependencies. Ranges pin the minor version we developed and tested against.
+fastapi>=0.168,<0.169
+uvicorn[standard]>=0.57,<0.58
+pydantic>=2.14,<3
+pydantic-settings>=2.16,<3
+psycopg[binary]>=3.3,<3.4
+psycopg-pool>=3.3,<3.4
+# Alembic runs our migrations; SQLAlchemy is only here because Alembic needs it.
+alembic>=1.20,<1.21
+sqlalchemy>=2.1,<2.2
