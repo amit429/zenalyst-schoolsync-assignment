@@ -202,7 +202,7 @@ def test_cursor_into_a_cleaned_up_build_continues_on_the_current_build(gv, raw, 
 def test_table_vanishing_mid_read_falls_back_instead_of_failing(gv, raw, test_db_url):
     import psycopg
 
-    from app.db.build_sql import clean_table
+    from app.db.names import clean_table
     from app.rules.cursors import decode_cursor
     dataset, v, first = _cursor_then_rebuild(gv, raw)
     old_build = decode_cursor(first["next_cursor"]).build_no

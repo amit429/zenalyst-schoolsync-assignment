@@ -31,6 +31,7 @@ Only counts and at most 10 sample rows per check leave the database; Python (rul
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 import psycopg
 from psycopg import sql
@@ -52,72 +53,82 @@ def run_checks(conn: psycopg.Connection, tenant: Tenant, dataset: str, design: S
     return _to_stats(row, design)
 
 
+@dataclass
+class _QueryParts:
+    """The pieces of the check query, collected column by column."""
+    base: list[sql.Composable] = field(default_factory=lambda: [sql.SQL("r.source_file"), sql.SQL("r.source_row")])
+    flags: list[sql.Composable] = field(default_factory=lambda: [sql.SQL("source_file"), sql.SQL("source_row")])
+    totals: list[sql.Composable] = field(default_factory=lambda: [sql.SQL("count(*) AS rows")])
+    samples: list[tuple[str, sql.Composable]] = field(default_factory=list)  # (output alias, failing-row flag)
+
+    def measure(self, flag: str, condition: sql.Composable, total: str, sample: str | None = None) -> None:
+        """One check measurement: a per-row boolean `flag`, how many rows have it (`total`), and optionally
+        up to SAMPLE_LIMIT of those rows (`sample`)."""
+        self.flags.append(sql.SQL("{} AS {}").format(condition, sql.Identifier(flag)))
+        self.totals.append(sql.SQL("count(*) FILTER (WHERE {}) AS {}").format(sql.Identifier(flag),
+                                                                               sql.Identifier(total)))
+        if sample:
+            self.samples.append((sample, sql.Identifier(flag)))
+
+
 def _checks_query(tenant: Tenant, dataset: str, design: Sequence[Column]) -> sql.Composable:
-    ident = sql.Identifier
-    base_items = [sql.SQL("r.source_file"), sql.SQL("r.source_row")]
-    flag_items = [sql.SQL("source_file"), sql.SQL("source_row")]
-    totals = [sql.SQL("count(*) AS rows")]
-    samples: list[tuple[str, sql.Composable]] = []  # (output alias, failing-row condition)
-
+    parts = _QueryParts()
     for i, column in enumerate(design):
-        p, v, e = ident(f"p{i}"), ident(f"v{i}"), ident(f"e{i}")
-        base_items += [
-            sql.SQL("{} AS {}").format(cast_sql.key_present(column, sql.SQL("r.row_data")), p),
-            sql.SQL("{} AS {}").format(cast_sql.trimmed_value(cast_sql.raw_value(column, sql.SQL("r.row_data"))), v),
-        ]
-        empty = cast_sql.is_empty(v, column)
-        valid = cast_sql.is_valid(v, column)
-        flag_items += [p, sql.SQL("{} AS {}").format(empty, e)]
-        totals += [sql.SQL("COALESCE(bool_or({}), false) AS {}").format(p, ident(f"c{i}_present")),
-                   sql.SQL("count(*) FILTER (WHERE {}) AS {}").format(e, ident(f"c{i}_empty"))]
-        samples.append((f"c{i}_s_not_empty", e))
-
-        if column.type is not ColumnType.TEXT:
-            f = ident(f"f{i}")
-            flag_items.append(sql.SQL("(NOT {} AND NOT {}) AS {}").format(empty, valid, f))
-            totals.append(sql.SQL("count(*) FILTER (WHERE {}) AS {}").format(f, ident(f"c{i}_cast_failed")))
-            samples.append((f"c{i}_s_type_cast", f))
-        if column.type in NUMERIC_TYPES:
-            z = ident(f"z{i}")
-            flag_items.append(sql.SQL("(NOT {} AND {}) AS {}").format(empty, cast_sql.has_leading_zero(v), z))
-            totals.append(sql.SQL("count(*) FILTER (WHERE {}) AS {}").format(z, ident(f"c{i}_leading_zero")))
-            samples.append((f"c{i}_s_leading_zeros", z))
-        if column.type is ColumnType.DATE and column.format in SWAPPED_FORMAT:
-            ac, a = ident(f"ac{i}"), ident(f"a{i}")
-            flag_items += [sql.SQL("(NOT {} AND {}) AS {}").format(empty, valid, ac),
-                           sql.SQL("(NOT {} AND {}) AS {}").format(empty, cast_sql.is_ambiguous(v, column), a)]
-            totals += [sql.SQL("count(*) FILTER (WHERE {}) AS {}").format(ac, ident(f"c{i}_ambiguous_checked")),
-                       sql.SQL("count(*) FILTER (WHERE {}) AS {}").format(a, ident(f"c{i}_ambiguous"))]
-            samples.append((f"c{i}_s_date_ambiguous", a))
-
-    id_positions = [i for i, column in enumerate(design) if column.part_of_id]
-    if id_positions:
-        any_empty = sql.SQL(" OR ").join(cast_sql.is_empty(ident(f"v{i}"), design[i]) for i in id_positions)
-        id_values = sql.SQL(", ").join(ident(f"v{i}") for i in id_positions)
-        flag_items += [
-            sql.SQL("({}) AS id_empty").format(any_empty),
-            # Rows with an empty ID part are left out of uniqueness (id_not_empty counts them).
-            sql.SQL("(NOT ({e}) AND row_number() OVER (PARTITION BY {ids} ORDER BY source_file, source_row) > 1) "
-                    "AS id_dup").format(e=any_empty, ids=id_values),
-        ]
-        totals += [sql.SQL("count(*) FILTER (WHERE id_empty) AS id_empty"),
-                   sql.SQL("count(*) FILTER (WHERE NOT id_empty) AS id_full"),
-                   sql.SQL("count(*) FILTER (WHERE id_dup) AS id_duplicates")]
-        samples += [("t_s_id_not_empty", sql.SQL("id_empty")), ("t_s_id_unique", sql.SQL("id_dup"))]
-
-    sample_items = [
+        _measure_column(parts, i, column)
+    _measure_id(parts, design)
+    samples = [
         sql.SQL("(SELECT COALESCE(jsonb_agg(jsonb_build_object('source_file', s.source_file, 'source_row', "
                 "s.source_row) ORDER BY s.source_file, s.source_row), '[]'::jsonb) FROM (SELECT source_file, "
-                "source_row FROM flags WHERE {cond} ORDER BY source_file, source_row LIMIT {limit}) s) AS {alias}"
-                ).format(cond=cond, limit=sql.Literal(SAMPLE_LIMIT), alias=ident(alias))
-        for alias, cond in samples
+                "source_row FROM flags WHERE {flag} ORDER BY source_file, source_row LIMIT {limit}) s) AS {alias}"
+                ).format(flag=flag, limit=sql.Literal(SAMPLE_LIMIT), alias=sql.Identifier(alias))
+        for alias, flag in parts.samples
     ]
     return sql.SQL(
         "WITH base AS MATERIALIZED (SELECT {base} FROM {raw}), "
         "flags AS MATERIALIZED (SELECT {flags} FROM base) "
         "SELECT {totals} FROM flags"
-    ).format(base=sql.SQL(", ").join(base_items), raw=rows_of(tenant, dataset),
-             flags=sql.SQL(", ").join(flag_items), totals=sql.SQL(", ").join(totals + sample_items))
+    ).format(base=sql.SQL(", ").join(parts.base), raw=rows_of(tenant, dataset),
+             flags=sql.SQL(", ").join(parts.flags), totals=sql.SQL(", ").join(parts.totals + samples))
+
+
+def _measure_column(parts: _QueryParts, i: int, column: Column) -> None:
+    """The column checks for design column `i`: present, empty, type_cast, leading_zeros, date_ambiguous."""
+    row = sql.SQL("r.row_data")
+    present, v = sql.Identifier(f"p{i}"), sql.Identifier(f"v{i}")
+    # base computes the trimmed value once; every check below reuses it.
+    parts.base += [sql.SQL("{} AS {}").format(cast_sql.key_present(column, row), present),
+                   sql.SQL("{} AS {}").format(cast_sql.trimmed_value(cast_sql.raw_value(column, row)), v)]
+    parts.flags.append(present)
+    parts.totals.append(sql.SQL("COALESCE(bool_or({}), false) AS {}").format(present,
+                                                                            sql.Identifier(f"c{i}_present")))
+    empty, valid = cast_sql.is_empty(v, column), cast_sql.is_valid(v, column)
+    parts.measure(f"e{i}", empty, f"c{i}_empty", f"c{i}_s_not_empty")
+    if column.type is not ColumnType.TEXT:
+        parts.measure(f"f{i}", sql.SQL("(NOT {} AND NOT {})").format(empty, valid), f"c{i}_cast_failed",
+                      f"c{i}_s_type_cast")
+    if column.type in NUMERIC_TYPES:
+        parts.measure(f"z{i}", sql.SQL("(NOT {} AND {})").format(empty, cast_sql.has_leading_zero(v)),
+                      f"c{i}_leading_zero", f"c{i}_s_leading_zeros")
+    if column.type is ColumnType.DATE and column.format in SWAPPED_FORMAT:
+        parts.measure(f"ac{i}", sql.SQL("(NOT {} AND {})").format(empty, valid), f"c{i}_ambiguous_checked")
+        parts.measure(f"a{i}", sql.SQL("(NOT {} AND {})").format(empty, cast_sql.is_ambiguous(v, column)),
+                      f"c{i}_ambiguous", f"c{i}_s_date_ambiguous")
+
+
+def _measure_id(parts: _QueryParts, design: Sequence[Column]) -> None:
+    """The table checks on the ID columns: id_not_empty and id_unique (repeat of an EARLIER row's ID)."""
+    positions = [i for i, column in enumerate(design) if column.part_of_id]
+    if not positions:
+        return
+    any_empty = sql.SQL("({})").format(
+        sql.SQL(" OR ").join(cast_sql.is_empty(sql.Identifier(f"v{i}"), design[i]) for i in positions))
+    id_values = sql.SQL(", ").join(sql.Identifier(f"v{i}") for i in positions)
+    parts.measure("id_empty", any_empty, "id_empty", "t_s_id_not_empty")
+    parts.totals.append(sql.SQL("count(*) FILTER (WHERE NOT id_empty) AS id_full"))
+    # Rows with an empty ID part are left out of uniqueness (id_not_empty counts them).
+    repeat = sql.SQL("(NOT {e} AND row_number() OVER (PARTITION BY {ids} ORDER BY source_file, source_row) > 1)"
+                     ).format(e=any_empty, ids=id_values)
+    parts.measure("id_dup", repeat, "id_duplicates", "t_s_id_unique")
 
 
 def _to_stats(row: dict, design: Sequence[Column]) -> CheckStats:

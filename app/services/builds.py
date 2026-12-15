@@ -3,15 +3,17 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
+from typing import Any
 
 import psycopg
 from psycopg_pool import ConnectionPool
 
 from app.db import activation_repo, build_sql, jobs_repo, raw_rows, versions_repo
-from app.db.locks import lock_dataset
 from app.db.build_sql import BuildCounts, BuildError
 from app.db.jobs_repo import Job
-from app.db.tenancy import set_tenant, tenant_transaction, worker_transaction
+from app.db.locks import lock_dataset
+from app.db.tenancy import set_tenant, set_worker_mode, tenant_transaction, worker_transaction
 from app.errors import NotFound
 from app.tenants import Tenant
 
@@ -26,6 +28,18 @@ def enqueue_build(pool: ConnectionPool, tenant: Tenant, dataset: str, version: i
         if versions_repo.get(conn, tenant, dataset, version) is None:
             raise NotFound(f"Dataset {dataset!r} has no version {version}.")
         return jobs_repo.enqueue(conn, tenant, dataset, version)
+
+
+def get_job(conn: psycopg.Connection, tenant: Tenant, job_id: str) -> dict[str, Any]:
+    """GET /jobs/{id}. A malformed id is simply not found (no hint about id formats)."""
+    try:
+        parsed = uuid.UUID(job_id)
+    except ValueError:
+        raise NotFound(f"No job {job_id!r}.") from None
+    job = jobs_repo.get(conn, tenant, parsed)
+    if job is None:
+        raise NotFound(f"No job {job_id!r}.")
+    return job.to_dict()
 
 
 def run_build(pool: ConnectionPool, job: Job) -> BuildCounts | None:
@@ -97,7 +111,7 @@ def recover_interrupted(pool: ConnectionPool) -> int:
                 continue
             try:
                 with conn.transaction():
-                    conn.execute("SELECT set_config('app.worker', 'on', true)")
+                    set_worker_mode(conn)
                     still = conn.execute("SELECT status FROM build_jobs WHERE job_id = %s FOR UPDATE",
                                          (job.job_id,)).fetchone()
                     if still and still[0] == "running":

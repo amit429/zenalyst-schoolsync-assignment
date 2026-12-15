@@ -20,6 +20,7 @@ from app.db.locks import lock_dataset
 from app.db.tenancy import tenant_transaction
 from app.errors import Conflict, NotBuilt, NotFound
 from app.rules.activation import verdict
+from app.rules.model import Design
 from app.services import builds
 from app.tenants import Tenant
 
@@ -84,7 +85,7 @@ def rollback(pool: ConnectionPool, tenant: Tenant, dataset: str, version: int) -
 
 
 def _verify(conn: psycopg.Connection, tenant: Tenant, dataset: str, active_version: int, new_build: int,
-            new_design) -> None:
+            new_design: Design) -> None:
     active_build = builds.current_build_no(conn, tenant, dataset, active_version)
     active_design = versions_repo.get(conn, tenant, dataset, active_version).design
     lost = activation_repo.lost_rows(conn, active_build, new_build)

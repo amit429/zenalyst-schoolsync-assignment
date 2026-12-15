@@ -1,7 +1,7 @@
 """Two suggestions for the same dataset at the same instant (architecture decision D6, race 1)."""
 import threading
 
-from app.api.schemas import SuggestionIn
+from app.rules.model import Column
 from app.db.tenancy import set_tenant
 from app.services import suggestions
 from app.tenants import Tenant
@@ -11,8 +11,8 @@ GV = Tenant("green_valley")
 
 
 def column(name, meaning, **kw):
-    return {"source_name": name, "meaning": meaning, "type": "text", "can_be_empty": kw.get("empty", False),
-            "part_of_id": kw.get("pid", False)}
+    return Column.from_dict({"source_name": name, "meaning": meaning, "type": "text",
+                             "can_be_empty": kw.get("empty", False), "part_of_id": kw.get("pid", False)})
 
 
 def test_concurrent_suggestions_get_distinct_versions(pool):
@@ -30,7 +30,7 @@ def test_concurrent_suggestions_get_distinct_versions(pool):
             with pool.connection() as conn, conn.transaction():
                 set_tenant(conn, GV.id)
                 barrier.wait()  # both transactions start together
-                results.append(suggestions.submit(conn, GV, SuggestionIn(dataset=dataset, columns=columns)))
+                results.append(suggestions.submit(conn, GV, dataset, columns))
         except Exception as exc:  # noqa: BLE001 - surfaced by the assertion below
             errors.append(exc)
 

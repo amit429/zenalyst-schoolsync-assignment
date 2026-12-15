@@ -1,3 +1,5 @@
+import pytest
+
 """POST /suggestions/{id}/approve: a person fixes columns; data checks must pass; nothing saved on 409."""
 from tests.api.conftest import PROBLEM, check, col
 
@@ -110,3 +112,12 @@ def test_approval_without_a_body_is_accepted(gv, raw):
     r = gv.client.post(f"/v1/tenants/green_valley/suggestions/{res['suggestion_id']}/approve",
                        headers={"X-Api-Key": gv.key})
     assert r.status_code == 200 and r.json()["decision"] == "approved"
+
+
+@pytest.mark.parametrize("override", [{"meaning": None}, {"type": None}, {"can_be_empty": None},
+                                      {"part_of_id": None}, {"empty_values": None}])
+def test_null_override_fields_are_422_not_500(gv, raw, override):
+    res = gv.suggest(raw.make("green_valley", [{"Id": "01"}]), [col("Id", "student_id", "integer", pid=True)])
+    r = gv.post(f"/suggestions/{res['suggestion_id']}/approve", {"columns": [{"source_name": "Id", **override}]})
+    assert r.status_code == 422, r.text
+    assert r.headers["content-type"].startswith(PROBLEM)

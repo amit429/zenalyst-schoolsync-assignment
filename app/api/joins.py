@@ -1,11 +1,11 @@
 """Can two clean tables be joined safely?"""
-from fastapi import Depends
+from typing import Any
+
 from pydantic import BaseModel, StrictInt
 
-from app.api.deps import require_tenant, tenant_router, tenant_tx
+from app.api.deps import CurrentTenant, TenantConnection, tenant_router
 from app.rules.model import Meaning
 from app.services import joins
-from app.tenants import Tenant
 
 router = tenant_router(tags=["joins"])
 
@@ -22,5 +22,5 @@ class JoinIn(BaseModel):
 
 
 @router.post("/joins/check")
-def check_join(body: JoinIn, tenant: Tenant = Depends(require_tenant), conn=Depends(tenant_tx)):
+def check_join(body: JoinIn, tenant: CurrentTenant, conn: TenantConnection) -> dict[str, Any]:
     return joins.check_join(conn, tenant, body.left.model_dump(mode="json"), body.right.model_dump(mode="json"))

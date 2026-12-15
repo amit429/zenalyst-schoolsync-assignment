@@ -27,7 +27,7 @@ from psycopg import sql
 
 from app.db import cast_sql, jobs_repo
 from app.db.jobs_repo import Job
-from app.db.names import clean_table  # noqa: F401 - re-exported for callers
+from app.db.names import clean_table
 from app.db.raw_rows import rows_of
 from app.rules.model import Design
 from app.tenants import Tenant

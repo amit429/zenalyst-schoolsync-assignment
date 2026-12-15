@@ -8,6 +8,7 @@ import pytest
 from psycopg import sql
 
 from app.db import build_sql, jobs_repo
+from app.db.names import clean_table
 from app.db.tenancy import tenant_transaction, worker_transaction
 from app.services import builds
 from app.tenants import Tenant
@@ -27,7 +28,7 @@ def build(pool, tenant, dataset, version):
 def clean_rows(pool, build_no):
     with pool.connection() as conn:
         query = sql.SQL("SELECT * FROM {} ORDER BY source_file, source_row, raw_id").format(
-            build_sql.clean_table(build_no))
+            clean_table(build_no))
         return conn.cursor(row_factory=psycopg.rows.dict_row).execute(query).fetchall()
 
 

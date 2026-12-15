@@ -61,3 +61,43 @@ def test_column_round_trips_through_dict():
     c = col("Marks", Meaning.MARKS, ColumnType.INTEGER, empty_values=("AB",), confidence=0.9)
     assert Column.from_dict(c.to_dict()) == c
     assert c.to_dict()["type"] == "integer" and c.to_dict()["empty_values"] == ["AB"]
+
+
+# -- design size limit and a person's overrides ----------------------------------------------------------
+
+from app.rules.model import MAX_COLUMNS, apply_overrides  # noqa: E402
+
+ROLL = Column("Roll_No", Meaning.STUDENT_ID, ColumnType.INTEGER, False, True, confidence=0.8)
+MARKS = Column("Marks", Meaning.MARKS, ColumnType.INTEGER, True, False)
+
+
+def test_more_than_max_columns_is_a_problem():
+    columns = [col(f"C{i}") for i in range(MAX_COLUMNS + 1)]
+    assert any(str(MAX_COLUMNS) in p for p in problems_of(columns))
+
+
+def test_overrides_change_only_the_fields_sent():
+    merged = apply_overrides((ROLL, MARKS), [{"source_name": "Roll_No", "type": "text"},
+                                             {"source_name": "Marks", "empty_values": ["AB"], "meaning": "marks"}])
+    assert merged[0] == Column("Roll_No", Meaning.STUDENT_ID, ColumnType.TEXT, False, True, confidence=0.8)
+    assert merged[1].empty_values == ("AB",) and merged[1].type is ColumnType.INTEGER
+
+
+def test_no_overrides_keeps_the_design():
+    assert apply_overrides((ROLL, MARKS), []) == [ROLL, MARKS]
+
+
+def test_override_for_an_unknown_column_is_a_problem():
+    with pytest.raises(DesignError, match="'Nope'"):
+        apply_overrides((ROLL,), [{"source_name": "Nope", "type": "text"}])
+
+
+@pytest.mark.parametrize("field", ["meaning", "type", "can_be_empty", "part_of_id", "empty_values"])
+def test_null_override_values_are_problems_not_crashes(field):
+    with pytest.raises(DesignError, match=field):
+        apply_overrides((ROLL,), [{"source_name": "Roll_No", field: None}])
+
+
+def test_format_may_be_cleared_with_null():
+    dated = Column("D", Meaning.DATE, ColumnType.DATE, True, False, format="DD/MM/YYYY")
+    assert apply_overrides((dated,), [{"source_name": "D", "type": "text", "format": None}])[0].format is None

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import Annotated
 
 import psycopg
 from fastapi import APIRouter, Depends, Header, Path, Request
@@ -64,3 +65,8 @@ def tenant_fallback_router() -> APIRouter:
         raise NotFound("No such resource.")
 
     return router
+
+
+# Annotated shorthands so every route reads the same way: `tenant: CurrentTenant, conn: TenantConnection`.
+CurrentTenant = Annotated[Tenant, Depends(require_tenant)]
+TenantConnection = Annotated[psycopg.Connection, Depends(tenant_tx)]

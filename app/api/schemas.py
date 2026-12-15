@@ -8,8 +8,6 @@ from pydantic import BaseModel, Field, StrictBool, StrictStr
 
 from app.rules.model import SOURCE_NAME_MAX, Column, ColumnType, Meaning
 
-MAX_COLUMNS = 100  # PostgreSQL caps a SELECT list at 1664 items; the check query uses up to ~8 per column
-
 DatasetName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 SourceName = Annotated[StrictStr, Field(min_length=1, max_length=SOURCE_NAME_MAX)]
 
@@ -33,7 +31,7 @@ class ColumnIn(BaseModel):
 class SuggestionIn(BaseModel):
     tenant_id: StrictStr | None = None
     dataset: DatasetName
-    # Length is enforced in the service (clear message) rather than by Pydantic's generic one.
+    # Count and uniqueness are checked by rules.model.validate_design, which lists every problem at once.
     columns: list[ColumnIn]
 
 

@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any
 
@@ -43,6 +43,9 @@ NUMERIC_TYPES = frozenset({ColumnType.INTEGER, ColumnType.DECIMAL})
 DATE_FORMAT_NAMES = ("DD/MM/YYYY", "MM/DD/YYYY", "DD-MM-YYYY", "MM-DD-YYYY", "YYYY-MM-DD", "DD-Mon-YYYY")
 DATASET_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 SOURCE_NAME_MAX = 200
+# PostgreSQL caps a SELECT list at 1664 items and the check query uses up to ~8 per column.
+# (Meanings must be unique, so real designs have at most 19 columns anyway.)
+MAX_COLUMNS = 100
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,8 @@ def validate_design(columns: Sequence[Column]) -> None:
     problems: list[str] = []
     if not columns:
         problems.append("A design needs at least one column.")
+    if len(columns) > MAX_COLUMNS:
+        problems.append(f"A design can have at most {MAX_COLUMNS} columns (got {len(columns)}).")
     seen_names: set[str] = set()
     seen_meanings: set[Meaning] = set()
     for column in columns:
@@ -114,3 +119,40 @@ def validate_design(columns: Sequence[Column]) -> None:
 
 def id_columns(design: Sequence[Column]) -> tuple[Column, ...]:
     return tuple(column for column in design if column.part_of_id)
+
+
+# Fields a person may change when approving, and how a JSON value becomes the Column field.
+_OVERRIDABLE = {
+    "meaning": Meaning,
+    "type": ColumnType,
+    "format": lambda value: value,
+    "can_be_empty": bool,
+    "part_of_id": bool,
+    "empty_values": tuple,
+}
+
+
+def apply_overrides(design: Sequence[Column], overrides: Sequence[Mapping[str, Any]]) -> list[Column]:
+    """A person's column fixes on approval, matched by source_name; only the fields given change.
+
+    `overrides` are plain dicts holding just the fields that were sent. Raises DesignError for a column
+    that isn't in the design or a field set to null (only `format` may be cleared)."""
+    by_name = {column.source_name: column for column in design}
+    problems: list[str] = []
+    for override in overrides:
+        name = override["source_name"]
+        if name not in by_name:
+            problems.append(f"Column {name!r} isn't in this suggestion; an approval can only change existing columns.")
+            continue
+        changes = {}
+        for field, value in override.items():
+            if field == "source_name" or field not in _OVERRIDABLE:
+                continue
+            if value is None and field != "format":
+                problems.append(f"Field {field!r} of column {name!r} can't be null.")
+                continue
+            changes[field] = _OVERRIDABLE[field](value)
+        by_name[name] = replace(by_name[name], **changes)
+    if problems:
+        raise DesignError(problems)
+    return [by_name[column.source_name] for column in design]
