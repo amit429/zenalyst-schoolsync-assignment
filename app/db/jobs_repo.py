@@ -62,14 +62,16 @@ def claim_next(conn: psycopg.Connection) -> Job | None:
                       "  LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING " + _FIELDS, ())
 
 
+# clock_timestamp(), not now(): now() is the start of the current transaction, and a build marks itself
+# succeeded at the end of one long transaction.
 def mark_succeeded(conn: psycopg.Connection, job_id: uuid.UUID, received: int, loaded: int, rejected: int) -> None:
     conn.execute("UPDATE build_jobs SET status = 'succeeded', rows_received = %s, rows_loaded = %s, "
-                 "rows_rejected = %s, error = NULL, finished_at = now() WHERE job_id = %s",
+                 "rows_rejected = %s, error = NULL, finished_at = clock_timestamp() WHERE job_id = %s",
                  (received, loaded, rejected, job_id))
 
 
 def mark_failed(conn: psycopg.Connection, job_id: uuid.UUID, error: str) -> None:
-    conn.execute("UPDATE build_jobs SET status = 'failed', error = %s, finished_at = now() WHERE job_id = %s",
+    conn.execute("UPDATE build_jobs SET status = 'failed', error = %s, finished_at = clock_timestamp() WHERE job_id = %s",
                  (error, job_id))
 
 

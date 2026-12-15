@@ -217,3 +217,20 @@ def test_a_quarter_million_rows_build_well_under_a_minute(pool):
     assert job.status == "succeeded"
     assert job.rows_received == 250000 and job.rows_loaded + job.rows_rejected == 250000 and job.rows_rejected == 125
     assert elapsed < 30, f"build took {elapsed:.1f}s"
+
+
+def test_job_times_cover_the_whole_build(pool, monkeypatch):
+    # finished_at must be the real finish time, not the start of the build's transaction (now()).
+    dataset, v = dataset_with(pool, GV, [{"Id": "S1"}], [col("Id", "student_id", pid=True)])
+    original = build_sql._finish_table
+
+    def slow_finish(conn, table):
+        time.sleep(0.3)
+        original(conn, table)
+
+    monkeypatch.setattr(build_sql, "_finish_table", slow_finish)
+    job, _ = build(pool, GV, dataset, v)
+    with tenant_transaction(pool, GV.id) as conn:
+        created, finished = conn.execute("SELECT created_at, finished_at FROM build_jobs WHERE job_id = %s",
+                                         (job.job_id,)).fetchone()
+    assert (finished - created).total_seconds() >= 0.3
