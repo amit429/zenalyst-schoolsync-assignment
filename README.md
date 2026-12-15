@@ -1,100 +1,109 @@
-# SchoolSync: starter repository
+# SchoolSync: schema registry and clean-table service
 
-This is the starting point for the SchoolSync take-home assignment. Read the assignment brief (the PDF that came with this) first. This README covers what's in the repository and how to load the data.
+Schools send attendance and exam data in their own formats. An AI model suggests what each column means
+and what type it is; some suggestions are quietly wrong. This service is the safety layer:
 
-To start: put this folder in a new Git repository and commit it unchanged to `main`. Do your work on a branch and open a pull request into `main` (see "What to submit" in the brief).
+1. **checks** a suggestion against the real raw rows and decides `approved`, `needs_review` or `rejected`, with the numbers;
+2. **saves** approved designs as immutable, numbered **versions**, recording what changed;
+3. **builds** typed **clean tables** from the raw rows (every row loaded or rejected with a reason);
+4. **checks joins** between clean tables for double counting;
+5. *(bonus)* **activates** a version for readers without downtime, and **rolls back**.
 
-Replace this README with your own when you submit: a new teammate should be able to set up and run your service from it.
+The API contract is [`openapi.yaml`](openapi.yaml). Design decisions are in [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md);
+notes on the contract are in [`docs/openapi-notes.md`](docs/openapi-notes.md).
 
-## What's here
-
-```
-schoolsync-assignment/
-├── README.md            this file
-├── .env.example         DATABASE_URL, TEST_DATABASE_URL and BASE_URL
-├── Makefile             empty targets: setup, migrate, seed, run, test
-├── openapi.yaml         the API you must build (paths and shapes are fixed)
-├── seed/
-│   ├── green_valley.sql.gz       term 1 raw rows for Green Valley Schools
-│   ├── sunrise.sql.gz            term 1 raw rows for Sunrise Academy
-│   ├── term_2/green_valley.sql.gz  new rows that arrive in term 2
-│   ├── load_seed.py              creates raw_records and loads the files
-│   └── tenants.json              API key for each school group
-├── suggestions/
-│   ├── term_1/          one AI suggestion per table, some wrong on purpose
-│   └── term_2/          next term's suggestions, after the schools change their files
-└── tests/public/        22 tests you can run against your running service
-```
-
-## You need
+## Requirements
 
 - Python 3.11 or later
-- PostgreSQL 16, running locally, with an empty database for the service and another for your tests
-- No Docker
+- PostgreSQL 16: one database for the service, another for the tests
+- No Docker, no other services
 
-## Load the data
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install "psycopg[binary]>=3.1"
-export DATABASE_URL=postgresql://schoolsync:schoolsync@localhost:5432/schoolsync
-python seed/load_seed.py
-```
-
-This creates `raw_records` (the table described in the brief) and loads about 3,71,000 rows. Running it again replaces the same files rather than duplicating them. Don't change `raw_records` or the loader; your service reads `raw_records` and creates its own tables.
-
-| School group | Table | Rows (term 1) | Source files |
-| --- | --- | ---: | --- |
-| green_valley | students | 2,001 | gv_students_2026.xlsx |
-| green_valley | classes | 40 | gv_classes.csv |
-| green_valley | attendance | 2,50,000 | gv_attendance_term1.csv |
-| green_valley | exam_marks | 20,000 | gv_marks_term1.xlsx |
-| sunrise | students | 720 | Sunrise Student List.xlsx |
-| sunrise | classes | 14 | sunrise_classes.csv |
-| sunrise | attendance | 90,000 | Sunrise Attendance Jun-Nov.csv |
-| sunrise | exam_marks | 8,640 | Sunrise Results.xlsx |
-
-Every value in `row_data` is a string, exactly as the school sent it. Look at the data before you trust any suggestion:
-
-```sql
-SELECT source_row, row_data FROM raw_records
-WHERE tenant_id = 'green_valley' AND dataset = 'exam_marks' ORDER BY source_row LIMIT 5;
-```
-
-### Term 2
-
-Later in the year, Green Valley sends more files: Term 2 exam marks (some with half marks, such as `78.5`) and a list of new admissions with a new `House` column. Load them when you're ready to work on term 2:
+## Quick start
 
 ```bash
-python seed/load_seed.py --term 2
+cp .env.example .env            # then edit the URLs if yours differ
+make setup                      # .venv + dependencies
+make migrate                    # create the service's tables (safe on an empty database)
+make seed                       # load the term 1 raw rows (python seed/load_seed.py)
+make run                        # http://localhost:8000
 ```
 
-The new rows join the same tables (`exam_marks` and `students`). Then try the suggestions in `suggestions/term_2/`.
+Settings come from environment variables; a local `.env` is read for convenience (real environment variables win).
 
-## API keys
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | *(required)* | The service database (holds `raw_records` and the service's tables) |
+| `TEST_DATABASE_URL` | *(required for tests)* | A separate, empty database for the unit/database/API tests |
+| `BASE_URL` | `http://localhost:8000` | Where the public tests look for a running service |
+| `TENANTS_FILE` | `seed/tenants.json` | API key → school group map |
+| `WORKER_THREADS` | `2` | Concurrent background builds |
+| `BUILD_CLEANUP_GRACE_SECONDS` | `300` | How long a replaced clean table is kept for readers still using it |
+| `DB_POOL_MAX_SIZE` | `20` | Database connection pool size |
+| `LOG_LEVEL` | `INFO` | Log level (logs are JSON lines on stderr) |
 
-`seed/tenants.json` maps each API key to its school group. Send the key in the `X-Api-Key` header:
+## Using the API
+
+Every request carries `X-Api-Key` (see `seed/tenants.json`); all paths start with `/v1/tenants/{tenant}`.
 
 ```bash
-curl -s -X POST http://localhost:8000/v1/tenants/green_valley/suggestions \
-  -H "X-Api-Key: gv_live_7f3a9c51e2" -H "Content-Type: application/json" \
-  -d @suggestions/term_1/green_valley_exam_marks.json
+K="X-Api-Key: gv_live_7f3a9c51e2"; B=http://localhost:8000/v1/tenants/green_valley; J='Content-Type: application/json'
+
+curl -s -X POST $B/suggestions -H "$K" -H "$J" -d @suggestions/term_1/green_valley_attendance.json  # approved, version 1
+curl -s -X POST $B/datasets/attendance/builds -H "$K" -H "$J" -d '{"version": 1}'                    # 202 {"job_id": ...}
+curl -s $B/jobs/<job_id> -H "$K"                                       # succeeded: 250000 received, 249875 loaded, 125 rejected
+curl -s "$B/datasets/attendance/rows?limit=3" -H "$K"                  # typed rows + next_cursor
+curl -s "$B/datasets/attendance/rejected?version=1&limit=3" -H "$K"    # what couldn't be loaded, and why
+
+curl -s -X POST $B/suggestions -H "$K" -H "$J" -d @suggestions/term_1/green_valley_students.json     # needs_review
+curl -s -X POST $B/suggestions/<suggestion_id>/approve -H "$K" -H "$J" \
+     -d '{"columns": [{"source_name": "Roll_No", "type": "text"}, {"source_name": "Section", "part_of_id": true}]}'
 ```
 
-## Public tests
+Errors are `application/problem+json` (`type`, `title`, `status`, `detail`). Every response carries `X-Request-ID`
+(send your own to correlate); every log line carries the request ID and the tenant.
 
-The public tests call your running service over HTTP. Some of them add small datasets of their own to `raw_records` (their names start with `zz_`), so point `DATABASE_URL` at the database your service uses.
+## Tests
 
 ```bash
-pip install -r tests/public/requirements.txt
-make run   # in another terminal
-BASE_URL=http://localhost:8000 DATABASE_URL=$DATABASE_URL pytest tests/public -v
+make test          # all of the below, in order
+make test-unit     # pure rules: no database needed
+make test-db       # against PostgreSQL (TEST_DATABASE_URL): casting parity, checks, builds, RLS, races, migrations
+make test-api      # HTTP tests through the app (TEST_DATABASE_URL)
+make test-public   # the given tests/public, against a service on DATABASE_URL (needs `make migrate seed`)
 ```
 
-- Tests marked `term1` check exact numbers from the term 1 data. They're skipped once term 2 is loaded.
-- Tests marked `term2` run only after `python seed/load_seed.py --term 2`.
-- The tests can be run again and again: saving the same design twice returns the same version.
+`make test-public` uses a service already answering at `BASE_URL` if there is one, otherwise it starts one on
+port 8765 and stops it afterwards. To run the term 2 cycle: `python seed/load_seed.py --term 2`, then `make test-public`
+again (term 1 tests are then skipped by design).
 
-So the full cycle is: load term 1, run the tests, load term 2, run them again. We run the same cycle, with many more tests, when we review your work.
+## How it's built
 
-Don't change the public tests. Write your own unit and database tests too; `make test` should run all of them.
+```
+app/api/        HTTP only: routers, request schemas, the tenant dependency (one place decides the tenant)
+app/services/   orchestration: transactions, locks, calling db + rules in order
+app/rules/      pure decisions (no database): casting rules, checks, decisions, versions, joins, activation
+app/db/         all SQL: raw-row access, compiled casting SQL, checks, builds, reads, repositories
+app/worker.py   background build threads (the queue is a PostgreSQL table)
+migrations/     Alembic, plain SQL; every tenant table gets row-level security
+```
+
+- **One casting definition, two outputs.** `rules/casting.py` defines each rule once; `db/cast_sql.py` compiles it to
+  SQL, so checking a suggestion and building its table can never disagree. A parity test compares them value by value.
+- **Set-based.** A check is one aggregate query; a build is one `INSERT … SELECT` in one transaction. Green Valley
+  attendance (250,000 rows) builds in about 2 seconds.
+- **Client text is never an identifier.** Column names from files are only ever string literals (JSON keys); clean
+  tables are `clean.b_<n>` with columns named by `meaning`.
+- **Tenancy in one place** (a FastAPI dependency) and enforced again by PostgreSQL row-level security, which fails
+  closed. Another tenant's resources answer 404, never 403.
+- **Nothing half-built is ever visible.** Builds happen in one transaction and swap a pointer; versions are immutable
+  (a trigger refuses changes); activation switches pointer and view in one commit.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `DATABASE_URL is not set` | Copy `.env.example` to `.env`, or export the variables |
+| `relation "raw_records" does not exist` | Run `make seed` (the seed loader creates it) |
+| `relation "suggestions" does not exist` | Run `make migrate` |
+| Startup warning "database role bypasses row-level security" | You connect as a superuser; isolation still holds through the explicit tenant filters, but use a normal role in production |
+| Many public tests show SKIPPED | Expected: `term1` tests are skipped once term 2 is loaded, `term2` tests until it is |
