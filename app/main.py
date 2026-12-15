@@ -9,7 +9,7 @@ import psycopg
 from fastapi import APIRouter, FastAPI
 from psycopg_pool import PoolTimeout
 
-from app.api import builds, suggestions, versions
+from app.api import builds, reads, suggestions, versions
 from app.api.deps import tenant_fallback_router
 from app.config import Settings
 from app.db.pool import create_pool
@@ -68,7 +68,7 @@ def create_app(settings: Settings | None = None, *, start_workers: bool = True,
             raise ServiceUnavailable("The database is not reachable.", code="database_unavailable") from None
         return {"status": "ok"}
 
-    for router in (suggestions.router, versions.router, builds.router, *routers):
+    for router in (suggestions.router, versions.router, builds.router, reads.router, *routers):
         app.include_router(router)
     app.include_router(tenant_fallback_router())  # must stay last
     return app
