@@ -22,6 +22,8 @@ def test_upgrade_head_on_empty_database(test_db_url):
         url = _url_for_database(test_db_url, name)
         command.upgrade(alembic_config(url), "head")
         command.upgrade(alembic_config(url), "head")  # running it again is safe
+        command.downgrade(alembic_config(url), "base")  # every migration can be undone...
+        command.upgrade(alembic_config(url), "head")    # ...and re-applied
         config = alembic_config(url)
         head = ScriptDirectory.from_config(config).get_current_head()
         with psycopg.connect(url) as conn:

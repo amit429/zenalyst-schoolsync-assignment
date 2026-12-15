@@ -9,6 +9,7 @@ import psycopg
 from fastapi import APIRouter, FastAPI
 from psycopg_pool import PoolTimeout
 
+from app.api import suggestions, versions
 from app.api.deps import tenant_fallback_router
 from app.config import Settings
 from app.db.pool import create_pool
@@ -23,7 +24,7 @@ logger = logging.getLogger("app")
 
 def create_app(settings: Settings | None = None, *, start_workers: bool = True,
                routers: Sequence[APIRouter] = ()) -> FastAPI:
-    """Build the app. `routers` are extra tenant routers, mounted before the 404 fallback."""
+    """Build the app. `routers` are extra routers (tests), mounted after ours and before the 404 fallback."""
     settings = settings or Settings()
     configure_logging(settings.log_level)
     tenants = TenantRegistry.load(settings.tenants_file)
@@ -60,7 +61,7 @@ def create_app(settings: Settings | None = None, *, start_workers: bool = True,
             raise ServiceUnavailable("The database is not reachable.", code="database_unavailable") from None
         return {"status": "ok"}
 
-    for router in routers:
+    for router in (suggestions.router, versions.router, *routers):
         app.include_router(router)
     app.include_router(tenant_fallback_router())  # must stay last
     return app

@@ -70,3 +70,77 @@ def logs():
     root.addHandler(handler)
     yield lambda: [json.loads(line) for line in stream.getvalue().splitlines()]
     root.removeHandler(handler)
+
+
+# -- helpers for endpoint tests --------------------------------------------------------------------------
+
+PROBLEM = "application/problem+json"
+
+
+class Api:
+    """A client for one tenant: paths are relative to /v1/tenants/{tenant}."""
+
+    def __init__(self, client: TestClient, tenant: str, key: str):
+        self.client, self.tenant, self.key = client, tenant, key
+
+    def get(self, path, **kw):
+        return self.client.get(f"/v1/tenants/{self.tenant}{path}", headers={"X-Api-Key": self.key}, **kw)
+
+    def post(self, path, json=None, **kw):
+        return self.client.post(f"/v1/tenants/{self.tenant}{path}", json=json, headers={"X-Api-Key": self.key}, **kw)
+
+    def suggest(self, dataset, columns, expect=201):
+        r = self.post("/suggestions", {"tenant_id": self.tenant, "dataset": dataset, "columns": columns})
+        assert r.status_code == expect, r.text
+        return r.json()
+
+    def approve(self, suggestion_id, columns=None, expect=200):
+        body = {"approved_by": "tests"} | ({"columns": columns} if columns is not None else {})
+        r = self.post(f"/suggestions/{suggestion_id}/approve", body)
+        assert r.status_code == expect, r.text
+        return r.json()
+
+
+def col(source, meaning, typ="text", empty=False, pid=False, **extra) -> dict:
+    return {"source_name": source, "meaning": meaning, "type": typ, "can_be_empty": empty, "part_of_id": pid,
+            "confidence": 0.9, **extra}
+
+
+def check(result, name, column=None):
+    return next((c for c in result["checks"] if c["check"] == name and c["column"] == column), None)
+
+
+def failing(result) -> set:
+    return {(c["check"], c["column"]) for c in result["checks"] if not c["passed"]}
+
+
+@pytest.fixture
+def gv(client):
+    return Api(client, "green_valley", GV_KEY)
+
+
+@pytest.fixture
+def sr(client):
+    return Api(client, "sunrise", SR_KEY)
+
+
+@pytest.fixture
+def raw(test_db_url):
+    """make(tenant, rows) -> new dataset name with those raw rows; add(tenant, name, rows) appends."""
+    import psycopg
+
+    from tests.support.raw import insert_raw, make_dataset
+
+    conn = psycopg.connect(test_db_url, autocommit=True)
+
+    class Raw:
+        @staticmethod
+        def make(tenant, rows, prefix="t"):
+            return make_dataset(conn, tenant, rows, prefix)
+
+        @staticmethod
+        def add(tenant, name, rows):
+            insert_raw(conn, tenant, name, rows)
+
+    yield Raw
+    conn.close()
