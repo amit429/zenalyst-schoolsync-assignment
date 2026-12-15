@@ -36,7 +36,7 @@ def test_saved_versions_can_never_change(pool, statement):
 def test_versions_cannot_be_truncated(pool):
     with pool.connection() as conn, pytest.raises(psycopg.errors.RaiseException, match="immutable"):
         with conn.transaction():
-            conn.execute("TRUNCATE dataset_versions")
+            conn.execute("TRUNCATE dataset_versions CASCADE")  # CASCADE gets past FK checks to our trigger
 
 
 def test_registry_rows_are_tenant_scoped(pool):

@@ -6,118 +6,95 @@ configfile: pyproject.toml
 plugins: anyio-4.16.0
 collected 22 items
 
-tests/public/test_public.py .............FFFFFFFss                       [100%]
+tests/public/test_public.py ..............FFFFFFss                       [100%]
 
 =================================== FAILURES ===================================
-__________________ test_gv_attendance_build_counts_every_row ___________________
-
-built = <function built.<locals>.get at 0x108965fe0>
-
-    @pytest.mark.term1
-    def test_gv_attendance_build_counts_every_row(built):
-        t0 = time.time()
->       _, job = built(GV, "attendance")
-                 ^^^^^^^^^^^^^^^^^^^^^^^
-
-tests/public/test_public.py:136: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-tests/public/conftest.py:87: in get
-    cache[(tenant, dataset)] = (v, apis[tenant].build(dataset, v))
-                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-self = <kit.Api object at 0x10869afd0>, dataset = 'attendance', version = 1
-timeout = 120
-
-    def build(self, dataset: str, version: int, timeout: float = 120) -> dict:
-        r = self.post(f"/datasets/{dataset}/builds", {"version": version})
->       assert r.status_code == 202, (r.status_code, r.text[:300])
-               ^^^^^^^^^^^^^^^^^^^^
-E       AssertionError: (404, '{"type":"https://schoolsync.example/problems/not_found","title":"Not found","status":404,"detail":"No such resource."}')
-
-tests/public/kit.py:64: AssertionError
 _______________________ test_rejected_values_are_listed ________________________
 
-gv = <kit.Api object at 0x10869afd0>
-built = <function built.<locals>.get at 0x108965fe0>
+gv = <kit.Api object at 0x10831efd0>
+built = <function built.<locals>.get at 0x1085e9fe0>
 
     @pytest.mark.term1
     def test_rejected_values_are_listed(gv, built):
->       v, _ = built(GV, "attendance")
-               ^^^^^^^^^^^^^^^^^^^^^^^
+        v, _ = built(GV, "attendance")
+>       items = gv.all_rows("attendance", v, kind="rejected")
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/public/test_public.py:143: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-tests/public/conftest.py:87: in get
-    cache[(tenant, dataset)] = (v, apis[tenant].build(dataset, v))
-                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/public/test_public.py:144: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-self = <kit.Api object at 0x10869afd0>, dataset = 'attendance', version = 1
-timeout = 120
+self = <kit.Api object at 0x10831efd0>, dataset = 'attendance', version = 1
+limit = 1000, kind = 'rejected'
 
-    def build(self, dataset: str, version: int, timeout: float = 120) -> dict:
-        r = self.post(f"/datasets/{dataset}/builds", {"version": version})
->       assert r.status_code == 202, (r.status_code, r.text[:300])
-               ^^^^^^^^^^^^^^^^^^^^
-E       AssertionError: (404, '{"type":"https://schoolsync.example/problems/not_found","title":"Not found","status":404,"detail":"No such resource."}')
+    def all_rows(self, dataset: str, version: int | None = None, limit: int = 1000, kind: str = "rows") -> list:
+        out, cursor = [], None
+        key = "rows" if kind == "rows" else "items"
+        while True:
+            params = {"limit": limit}
+            if version is not None:
+                params["version"] = version
+            if cursor:
+                params["cursor"] = cursor
+            r = self.get(f"/datasets/{dataset}/{kind}", params=params)
+>           assert r.status_code == 200, (r.status_code, r.text[:300])
+                   ^^^^^^^^^^^^^^^^^^^^
+E           AssertionError: (404, '{"type":"https://schoolsync.example/problems/not_found","title":"Not found","status":404,"detail":"No such resource."}')
 
-tests/public/kit.py:64: AssertionError
+tests/public/kit.py:85: AssertionError
 _____________________ test_build_twice_does_not_duplicate ______________________
 
-gv = <kit.Api object at 0x10869afd0>
+gv = <kit.Api object at 0x10831efd0>
 
     def test_build_twice_does_not_duplicate(gv):
         # 1 value in 1,000 can't convert: the suggestion passes (0.1%) and that row is rejected at build.
         ds = kit.make_dataset(GV, [{"Code": f"S{i}", "Marks": "x" if i == 3 else str(i)} for i in range(1, 1001)])
         v = gv.suggest(ds, [col("Code", "student_id", pid=True), col("Marks", "marks", "integer", empty=True)])
         assert v["decision"] == "approved"
->       first = gv.build(ds, v["version"])
-                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+        first = gv.build(ds, v["version"])
+        second = gv.build(ds, v["version"])
+        assert (second["rows_received"], second["rows_loaded"], second["rows_rejected"]) == (1000, 999, 1)
+        assert first["rows_loaded"] == second["rows_loaded"]
+>       assert len(gv.all_rows(ds, v["version"])) == 999
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/public/test_public.py:154: 
+tests/public/test_public.py:158: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-self = <kit.Api object at 0x10869afd0>, dataset = 'zz_t_c8779ec1d3', version = 1
-timeout = 120
+self = <kit.Api object at 0x10831efd0>, dataset = 'zz_t_632bb03bc9', version = 1
+limit = 1000, kind = 'rows'
 
-    def build(self, dataset: str, version: int, timeout: float = 120) -> dict:
-        r = self.post(f"/datasets/{dataset}/builds", {"version": version})
->       assert r.status_code == 202, (r.status_code, r.text[:300])
-               ^^^^^^^^^^^^^^^^^^^^
-E       AssertionError: (404, '{"type":"https://schoolsync.example/problems/not_found","title":"Not found","status":404,"detail":"No such resource."}')
+    def all_rows(self, dataset: str, version: int | None = None, limit: int = 1000, kind: str = "rows") -> list:
+        out, cursor = [], None
+        key = "rows" if kind == "rows" else "items"
+        while True:
+            params = {"limit": limit}
+            if version is not None:
+                params["version"] = version
+            if cursor:
+                params["cursor"] = cursor
+            r = self.get(f"/datasets/{dataset}/{kind}", params=params)
+>           assert r.status_code == 200, (r.status_code, r.text[:300])
+                   ^^^^^^^^^^^^^^^^^^^^
+E           AssertionError: (404, '{"type":"https://schoolsync.example/problems/not_found","title":"Not found","status":404,"detail":"No such resource."}')
 
-tests/public/kit.py:64: AssertionError
+tests/public/kit.py:85: AssertionError
 ________________________ test_rows_are_typed_and_paged _________________________
 
-sr = <kit.Api object at 0x10893c190>
-built = <function built.<locals>.get at 0x108965fe0>
+sr = <kit.Api object at 0x1085c4190>
+built = <function built.<locals>.get at 0x1085e9fe0>
 
     @pytest.mark.term1
     def test_rows_are_typed_and_paged(sr, built):
->       v, _ = built(SR, "attendance")
-               ^^^^^^^^^^^^^^^^^^^^^^^
+        v, _ = built(SR, "attendance")
+        page = sr.get("/datasets/attendance/rows", params={"version": v, "limit": 3}).json()
+>       assert len(page["rows"]) == 3 and page["next_cursor"]
+                   ^^^^^^^^^^^^
+E       KeyError: 'rows'
 
-tests/public/test_public.py:163: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-tests/public/conftest.py:87: in get
-    cache[(tenant, dataset)] = (v, apis[tenant].build(dataset, v))
-                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-self = <kit.Api object at 0x10893c190>, dataset = 'attendance', version = 1
-timeout = 120
-
-    def build(self, dataset: str, version: int, timeout: float = 120) -> dict:
-        r = self.post(f"/datasets/{dataset}/builds", {"version": version})
->       assert r.status_code == 202, (r.status_code, r.text[:300])
-               ^^^^^^^^^^^^^^^^^^^^
-E       AssertionError: (404, '{"type":"https://schoolsync.example/problems/not_found","title":"Not found","status":404,"detail":"No such resource."}')
-
-tests/public/kit.py:64: AssertionError
+tests/public/test_public.py:165: KeyError
 _________________________ test_unbuilt_version_is_409 __________________________
 
-gv = <kit.Api object at 0x10869afd0>
+gv = <kit.Api object at 0x10831efd0>
 
     def test_unbuilt_version_is_409(gv):
         ds = kit.make_dataset(GV, [{"Code": "A"}])
@@ -130,67 +107,40 @@ E        +  where 404 = <Response [404 Not Found]>.status_code
 tests/public/test_public.py:177: AssertionError
 ____________________ test_sunrise_marks_to_students_is_safe ____________________
 
-sr = <kit.Api object at 0x10893c190>
-built = <function built.<locals>.get at 0x108965fe0>
+sr = <kit.Api object at 0x1085c4190>
+built = <function built.<locals>.get at 0x1085e9fe0>
 
     @pytest.mark.term1
     def test_sunrise_marks_to_students_is_safe(sr, built):
->       built(SR, "exam_marks"), built(SR, "students")
-        ^^^^^^^^^^^^^^^^^^^^^^^
+        built(SR, "exam_marks"), built(SR, "students")
+        r = sr.join(("exam_marks", "student_id"), ("students", "student_id"))
+>       assert r.status_code == 200
+E       assert 404 == 200
+E        +  where 404 = <Response [404 Not Found]>.status_code
 
-tests/public/test_public.py:184: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-tests/public/conftest.py:87: in get
-    cache[(tenant, dataset)] = (v, apis[tenant].build(dataset, v))
-                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-self = <kit.Api object at 0x10893c190>, dataset = 'exam_marks', version = 1
-timeout = 120
-
-    def build(self, dataset: str, version: int, timeout: float = 120) -> dict:
-        r = self.post(f"/datasets/{dataset}/builds", {"version": version})
->       assert r.status_code == 202, (r.status_code, r.text[:300])
-               ^^^^^^^^^^^^^^^^^^^^
-E       AssertionError: (404, '{"type":"https://schoolsync.example/problems/not_found","title":"Not found","status":404,"detail":"No such resource."}')
-
-tests/public/kit.py:64: AssertionError
+tests/public/test_public.py:186: AssertionError
 _________________ test_gv_marks_to_students_would_double_count _________________
 
-gv = <kit.Api object at 0x10869afd0>
-built = <function built.<locals>.get at 0x108965fe0>
+gv = <kit.Api object at 0x10831efd0>
+built = <function built.<locals>.get at 0x1085e9fe0>
 
     @pytest.mark.term1
     def test_gv_marks_to_students_would_double_count(gv, built):
->       built(GV, "exam_marks"), built(GV, "students")
-        ^^^^^^^^^^^^^^^^^^^^^^^
-
-tests/public/test_public.py:194: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-tests/public/conftest.py:87: in get
-    cache[(tenant, dataset)] = (v, apis[tenant].build(dataset, v))
-                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-self = <kit.Api object at 0x10869afd0>, dataset = 'exam_marks', version = 1
-timeout = 120
-
-    def build(self, dataset: str, version: int, timeout: float = 120) -> dict:
-        r = self.post(f"/datasets/{dataset}/builds", {"version": version})
->       assert r.status_code == 202, (r.status_code, r.text[:300])
+        built(GV, "exam_marks"), built(GV, "students")
+        body = gv.join(("exam_marks", "student_id"), ("students", "student_id")).json()
+>       assert body["right_unique"] is False and body["double_counts"] is True
                ^^^^^^^^^^^^^^^^^^^^
-E       AssertionError: (404, '{"type":"https://schoolsync.example/problems/not_found","title":"Not found","status":404,"detail":"No such resource."}')
+E       KeyError: 'right_unique'
 
-tests/public/kit.py:64: AssertionError
+tests/public/test_public.py:196: KeyError
 =========================== short test summary info ============================
 SKIPPED [2] tests/public/conftest.py:39: load term 2 first: python seed/load_seed.py --term 2
-FAILED tests/public/test_public.py::test_gv_attendance_build_counts_every_row
 FAILED tests/public/test_public.py::test_rejected_values_are_listed - Asserti...
 FAILED tests/public/test_public.py::test_build_twice_does_not_duplicate - Ass...
-FAILED tests/public/test_public.py::test_rows_are_typed_and_paged - Assertion...
+FAILED tests/public/test_public.py::test_rows_are_typed_and_paged - KeyError:...
 FAILED tests/public/test_public.py::test_unbuilt_version_is_409 - assert (404...
 FAILED tests/public/test_public.py::test_sunrise_marks_to_students_is_safe - ...
 FAILED tests/public/test_public.py::test_gv_marks_to_students_would_double_count
-=================== 7 failed, 13 passed, 2 skipped in 3.92s ====================
+=================== 6 failed, 14 passed, 2 skipped in 8.47s ====================
 Starting the service on http://127.0.0.1:8765 (logs: /var/folders/_f/k_v629996hd5h7982yfjg2cm0000gn/T/schoolsync-public-tests-8765.log)
 make: *** [test-public] Error 1

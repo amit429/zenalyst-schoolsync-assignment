@@ -144,3 +144,19 @@ def raw(test_db_url):
 
     yield Raw
     conn.close()
+
+
+def build(api: Api, dataset: str, version: int, timeout: float = 60) -> dict:
+    """Start a build and poll the job until it finishes (like the public tests do)."""
+    import time
+
+    r = api.post(f"/datasets/{dataset}/builds", {"version": version})
+    assert r.status_code == 202, r.text
+    job_id = r.json()["job_id"]
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = api.get(f"/jobs/{job_id}").json()
+        if job["status"] in ("succeeded", "failed"):
+            return job
+        time.sleep(0.05)
+    raise AssertionError(f"build of {dataset} v{version} did not finish")

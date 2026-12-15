@@ -6,7 +6,7 @@ from collections.abc import Iterator
 import psycopg
 from fastapi import APIRouter, Depends, Header, Path, Request
 
-from app.db.tenancy import set_tenant
+from app.db.tenancy import tenant_transaction
 from app.errors import NotFound, Unauthorized
 from app.logging import tenant_var
 from app.tenants import Tenant
@@ -41,8 +41,7 @@ def tenant_tx(request: Request, tenant: Tenant = Depends(require_tenant)) -> Ite
 
     If the endpoint raises, the transaction rolls back: nothing half-done is ever committed.
     """
-    with request.app.state.pool.connection() as conn, conn.transaction():
-        set_tenant(conn, tenant.id)
+    with tenant_transaction(request.app.state.pool, tenant.id) as conn:
         yield conn
 
 
