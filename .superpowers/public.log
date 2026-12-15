@@ -6,41 +6,9 @@ configfile: pyproject.toml
 plugins: anyio-4.16.0
 collected 22 items
 
-tests/public/test_public.py ..................FFss                       [100%]
+tests/public/test_public.py ....................ss                       [100%]
 
-=================================== FAILURES ===================================
-____________________ test_sunrise_marks_to_students_is_safe ____________________
-
-sr = <kit.Api object at 0x10a9cc190>
-built = <function built.<locals>.get at 0x10a9f5fe0>
-
-    @pytest.mark.term1
-    def test_sunrise_marks_to_students_is_safe(sr, built):
-        built(SR, "exam_marks"), built(SR, "students")
-        r = sr.join(("exam_marks", "student_id"), ("students", "student_id"))
->       assert r.status_code == 200
-E       assert 404 == 200
-E        +  where 404 = <Response [404 Not Found]>.status_code
-
-tests/public/test_public.py:186: AssertionError
-_________________ test_gv_marks_to_students_would_double_count _________________
-
-gv = <kit.Api object at 0x10a726fd0>
-built = <function built.<locals>.get at 0x10a9f5fe0>
-
-    @pytest.mark.term1
-    def test_gv_marks_to_students_would_double_count(gv, built):
-        built(GV, "exam_marks"), built(GV, "students")
-        body = gv.join(("exam_marks", "student_id"), ("students", "student_id")).json()
->       assert body["right_unique"] is False and body["double_counts"] is True
-               ^^^^^^^^^^^^^^^^^^^^
-E       KeyError: 'right_unique'
-
-tests/public/test_public.py:196: KeyError
 =========================== short test summary info ============================
 SKIPPED [2] tests/public/conftest.py:39: load term 2 first: python seed/load_seed.py --term 2
-FAILED tests/public/test_public.py::test_sunrise_marks_to_students_is_safe - ...
-FAILED tests/public/test_public.py::test_gv_marks_to_students_would_double_count
-=================== 2 failed, 18 passed, 2 skipped in 8.54s ====================
+======================== 20 passed, 2 skipped in 8.68s =========================
 Starting the service on http://127.0.0.1:8765 (logs: /var/folders/_f/k_v629996hd5h7982yfjg2cm0000gn/T/schoolsync-public-tests-8765.log)
-make: *** [test-public] Error 1
