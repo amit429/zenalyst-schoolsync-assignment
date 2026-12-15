@@ -17,7 +17,7 @@ from typing import Any
 
 import psycopg
 
-from app.db import clean_read, raw_rows, versions_repo
+from app.db import activation_repo, clean_read, raw_rows, versions_repo
 from app.errors import NotBuilt, NotFound, Unprocessable
 from app.rules.cursors import Cursor, CursorError, decode_cursor, encode_cursor
 from app.rules.model import Design
@@ -92,7 +92,11 @@ def resolve(conn: psycopg.Connection, tenant: Tenant, dataset: str, version: int
 
 
 def default_version(conn: psycopg.Connection, tenant: Tenant, dataset: str) -> int | None:
-    """The version GET /rows reads when none is given: the highest version with a completed build."""
+    """The version GET /rows reads when none is given: the active version if one has been activated (bonus),
+    otherwise the highest version with a completed build."""
+    active = activation_repo.get_active(conn, tenant, dataset)
+    if active is not None:
+        return active.version
     row = conn.execute("SELECT max(version) FROM version_builds WHERE tenant_id = %s AND dataset = %s",
                        (tenant.id, dataset)).fetchone()
     return row[0]

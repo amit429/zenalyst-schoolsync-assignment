@@ -1,0 +1,53 @@
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_registry, Registry: suggestions and immutable dataset versions.
+INFO  [alembic.runtime.migration] Running upgrade 0001_registry -> 0002_builds, Builds: jobs (also the queue), the per-version pointer to the live clean table, rejected values.
+Loading term 1 seed data
+  seed/green_valley.sql.gz: 272,041 rows from 4 source files (1.6s)
+  seed/sunrise.sql.gz: 99,374 rows from 4 source files (0.7s)
+  green_valley   attendance     250,000 rows
+  green_valley   classes             40 rows
+  green_valley   exam_marks      20,000 rows
+  green_valley   students         2,001 rows
+  sunrise        attendance      90,000 rows
+  sunrise        classes             14 rows
+  sunrise        exam_marks       8,640 rows
+  sunrise        students           720 rows
+Done. API keys are in seed/tenants.json.
+....................ss                                                   [100%]
+=========================== short test summary info ============================
+SKIPPED [2] tests/public/conftest.py:39: load term 2 first: python seed/load_seed.py --term 2
+20 passed, 2 skipped in 8.50s
+Starting the service on http://127.0.0.1:8765 (logs: /var/folders/_f/k_v629996hd5h7982yfjg2cm0000gn/T/schoolsync-public-tests-8765.log)
+=== TERM 2
+Loading term 2 seed data
+  seed/term_2/green_valley.sql.gz: 10,050 rows from 2 source files (0.1s)
+  green_valley   attendance     250,000 rows
+  green_valley   classes             40 rows
+  green_valley   exam_marks      30,000 rows
+  green_valley   students         2,051 rows
+  green_valley   zz_t_39a8a7c24d     1,000 rows
+  green_valley   zz_t_619e8c7c17         1 rows
+  green_valley   zz_t_998fe89a9f        20 rows
+  sunrise        attendance      90,000 rows
+  sunrise        classes             14 rows
+  sunrise        exam_marks       8,640 rows
+  sunrise        students           720 rows
+  sunrise        zz_t_96c00d2e23         1 rows
+Done. API keys are in seed/tenants.json.
+.....sssssss.ss.s.ss..                                                   [100%]
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED tests/public/test_public.py::test_missing_key_is_401
+PASSED tests/public/test_public.py::test_other_school_groups_data_is_404
+PASSED tests/public/test_public.py::test_suggestion_from_another_group_is_404
+PASSED tests/public/test_public.py::test_unknown_type_is_422
+PASSED tests/public/test_public.py::test_dataset_with_no_rows_is_404
+PASSED tests/public/test_public.py::test_version_change_types
+PASSED tests/public/test_public.py::test_build_twice_does_not_duplicate
+PASSED tests/public/test_public.py::test_unbuilt_version_is_409
+PASSED tests/public/test_public.py::test_term2_gv_marks_widen_to_decimal
+PASSED tests/public/test_public.py::test_term2_sunrise_dropping_a_required_column_needs_a_person
+SKIPPED [12] tests/public/conftest.py:37: term 2 data is loaded; this test checks term 1 numbers
+10 passed, 12 skipped in 0.88s
+Starting the service on http://127.0.0.1:8765 (logs: /var/folders/_f/k_v629996hd5h7982yfjg2cm0000gn/T/schoolsync-public-tests-8765.log)

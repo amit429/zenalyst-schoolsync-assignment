@@ -10,5 +10,5 @@ tests/public/test_public.py ....................ss                       [100%]
 
 =========================== short test summary info ============================
 SKIPPED [2] tests/public/conftest.py:39: load term 2 first: python seed/load_seed.py --term 2
-======================== 20 passed, 2 skipped in 8.68s =========================
+======================== 20 passed, 2 skipped in 8.54s =========================
 Starting the service on http://127.0.0.1:8765 (logs: /var/folders/_f/k_v629996hd5h7982yfjg2cm0000gn/T/schoolsync-public-tests-8765.log)

@@ -7,7 +7,8 @@ import time
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from app.db import build_sql, jobs_repo, raw_rows, versions_repo
+from app.db import activation_repo, build_sql, jobs_repo, raw_rows, versions_repo
+from app.db.locks import lock_dataset
 from app.db.build_sql import BuildCounts, BuildError
 from app.db.jobs_repo import Job
 from app.db.tenancy import set_tenant, tenant_transaction, worker_transaction
@@ -49,10 +50,31 @@ def run_build(pool: ConnectionPool, job: Job) -> BuildCounts | None:
         reason = str(exc) if isinstance(exc, BuildError) else "The build failed unexpectedly."
         _fail(pool, job, f"{reason} Quote job {job.job_id} when reporting it.")
         return None
+    _sync_stable_view(pool, job)
     logger.info("build succeeded", extra=log | {"rows_received": counts.received, "rows_loaded": counts.loaded,
                                                 "rows_rejected": counts.rejected,
                                                 "duration_ms": round((time.perf_counter() - started) * 1000)})
     return counts
+
+
+def _sync_stable_view(pool: ConnectionPool, job: Job) -> None:
+    """If the rebuilt version is the active one, move the stable view to the new build (bonus).
+
+    A separate, short transaction under the activation lock, so it always acts on the committed active
+    version. Until it commits, the view reads the previous build, which is complete and kept for the grace
+    period. A failure here never fails the build: the next activation or rebuild syncs it again."""
+    tenant = Tenant(job.tenant_id)
+    try:
+        with tenant_transaction(pool, tenant.id) as conn:
+            lock_dataset(conn, tenant, job.dataset, "activation")
+            active = activation_repo.get_active(conn, tenant, job.dataset, for_update=True)
+            if active is None or active.version != job.version:
+                return
+            build_no = current_build_no(conn, tenant, job.dataset, job.version)
+            design = versions_repo.get(conn, tenant, job.dataset, job.version).design
+            activation_repo.replace_view(conn, tenant, job.dataset, build_no, design)
+    except psycopg.Error:
+        logger.exception("could not move the stable view to the new build", extra={"job_id": str(job.job_id)})
 
 
 def current_build_no(conn: psycopg.Connection, tenant: Tenant, dataset: str, version: int) -> int | None:

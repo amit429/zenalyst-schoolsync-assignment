@@ -10,7 +10,7 @@ from __future__ import annotations
 import psycopg
 from psycopg import sql
 
-from app.db.build_sql import clean_table
+from app.db.names import clean_table
 from app.rules.cursors import Cursor
 from app.rules.model import Design
 from app.tenants import Tenant

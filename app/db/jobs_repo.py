@@ -42,10 +42,12 @@ class Job:
                 "rows_rejected": self.rows_rejected, "error": self.error}
 
 
-def enqueue(conn: psycopg.Connection, tenant: Tenant, dataset: str, version: int) -> Job:
-    return _one(conn, "INSERT INTO build_jobs (job_id, tenant_id, dataset, version, status) "
-                      "VALUES (%s, %s, %s, %s, 'queued') RETURNING " + _FIELDS,
-                (uuid.uuid4(), tenant.id, dataset, version))
+def enqueue(conn: psycopg.Connection, tenant: Tenant, dataset: str, version: int, *, claimed: bool = False) -> Job:
+    """A new job, 'queued' for the workers, or already 'running' when the caller builds it itself
+    (activation), so no worker can claim the same job."""
+    return _one(conn, "INSERT INTO build_jobs (job_id, tenant_id, dataset, version, status, started_at) "
+                      "VALUES (%s, %s, %s, %s, %s, CASE WHEN %s THEN now() END) RETURNING " + _FIELDS,
+                (uuid.uuid4(), tenant.id, dataset, version, "running" if claimed else "queued", claimed))
 
 
 def get(conn: psycopg.Connection, tenant: Tenant, job_id: uuid.UUID) -> Job | None:
