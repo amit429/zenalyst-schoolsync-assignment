@@ -102,3 +102,11 @@ def test_approving_an_identical_design_returns_the_existing_version(gv, raw):
     # ...so approving it returns the existing version instead of creating version 2.
     assert gv.approve(again["suggestion_id"])["version"] == 1
     assert len(gv.get(f"/datasets/{dataset}/versions").json()["versions"]) == 1
+
+
+def test_approval_without_a_body_is_accepted(gv, raw):
+    # Every Approval field is optional in openapi.yaml, so an empty POST is a plain "approve as is".
+    res = gv.suggest(raw.make("green_valley", [{"Id": "01"}]), [col("Id", "student_id", "integer", pid=True)])
+    r = gv.client.post(f"/v1/tenants/green_valley/suggestions/{res['suggestion_id']}/approve",
+                       headers={"X-Api-Key": gv.key})
+    assert r.status_code == 200 and r.json()["decision"] == "approved"

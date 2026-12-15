@@ -20,6 +20,7 @@ def get_suggestion(suggestion_id: str, tenant: Tenant = Depends(require_tenant),
 
 
 @router.post("/suggestions/{suggestion_id}/approve")
-def approve_suggestion(suggestion_id: str, body: ApprovalIn, tenant: Tenant = Depends(require_tenant),
+def approve_suggestion(suggestion_id: str, body: ApprovalIn | None = None, tenant: Tenant = Depends(require_tenant),
                        conn=Depends(tenant_tx)):
-    return suggestions.approve(conn, tenant, suggestion_id, body)
+    # Every Approval field is optional, so no body at all means "approve as is".
+    return suggestions.approve(conn, tenant, suggestion_id, body or ApprovalIn())
